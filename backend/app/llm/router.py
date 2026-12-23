@@ -4,6 +4,7 @@ Routes requests across Primary → Secondary → Tertiary providers.
 """
 
 import asyncio
+import re
 import time
 from typing import Dict, Any, Optional, List, AsyncIterator
 from backend.app.llm.base import LLMProvider, LLMMessage, LLMResponse, LLMRole
@@ -31,30 +32,34 @@ class ProviderHealth:
         self.is_circuit_open = False
         self.total_requests += 1
 
-    def record_failure(self, error_type: str = "general"):
+    def record_failure(self, error_type: str = "general", retry_after: Optional[float] = None):
         self.consecutive_failures += 1
         self.total_failures += 1
         self.total_requests += 1
         self.last_failure_time = time.time()
 
-        # Set cooldown based on error type
+        # Set cooldown based on error type and server-supplied retry hint
         if error_type == "rate_limit":
-            cooldown = min(30 * (2 ** (self.consecutive_failures - 1)), 300)  # 30s, 60s, 120s, max 5min
+            if retry_after is not None:
+                cooldown = min(max(float(retry_after), 2.0), 45.0)
+            else:
+                cooldown = min(10 * (2 ** (self.consecutive_failures - 1)), 60)
         elif error_type == "model_not_found":
             cooldown = 3600  # 1 hour for invalid model configuration
         elif error_type == "timeout":
-            cooldown = 120
-        elif error_type == "server_error":
-            cooldown = 60
-        else:
             cooldown = 30
+        elif error_type == "server_error":
+            cooldown = 20
+        else:
+            cooldown = 15
 
         self.cooldown_until = time.time() + cooldown
 
-        # Open circuit breaker after 3 consecutive failures
-        if self.consecutive_failures >= 3:
+        # Open circuit breaker after repeated failures (higher tolerance for transient rate limits)
+        cb_threshold = 5 if error_type == "rate_limit" else 3
+        if self.consecutive_failures >= cb_threshold:
             self.is_circuit_open = True
-            self.cooldown_until = time.time() + 300  # 5 minute circuit breaker
+            self.cooldown_until = time.time() + (60 if error_type == "rate_limit" else 300)
             logger.warning(f"Circuit breaker OPEN for {self.name}")
 
     def is_available(self) -> bool:
@@ -181,11 +186,11 @@ class LLMRouter:
                     response_format=response_format,
                     tools=tools,
                 ),
-                timeout=30.0,
+                timeout=25.0,
             )
         except asyncio.TimeoutError:
-            logger.error("LLM request timed out after 30 seconds.")
-            raise RuntimeError("LLM request timed out after 30 seconds.")
+            logger.error("LLM request timed out after 25 seconds.")
+            raise RuntimeError("LLM request timed out after 25 seconds.")
 
     async def _generate_with_failover(
         self,
@@ -206,6 +211,7 @@ class LLMRouter:
                 continue
 
             for attempt in range(self.max_retries_per_provider):
+                call_start = time.perf_counter()
                 try:
                     response = await provider.generate(
                         messages=messages,
@@ -214,12 +220,24 @@ class LLMRouter:
                         response_format=response_format,
                         tools=tools,
                     )
+                    latency_ms = round((time.perf_counter() - call_start) * 1000, 1)
                     health.record_success()
+                    usage = response.usage or {}
+                    logger.info(
+                        "[LLM_CALL] provider=%s model=%s role=%s latency_ms=%.1f prompt_tokens=%s completion_tokens=%s total_tokens=%s",
+                        provider.name,
+                        response.model,
+                        getattr(role, "value", str(role)),
+                        latency_ms,
+                        usage.get("prompt_tokens", 0),
+                        usage.get("completion_tokens", 0),
+                        usage.get("total_tokens", 0),
+                    )
                     return response
 
                 except Exception as e:
                     error_type = self._classify_error(e)
-                    
+
                     if error_type == "model_not_found":
                         logger.error(
                             f"LLM Provider '{provider.name}' HTTP 404 (model_not_found): "
@@ -227,16 +245,25 @@ class LLMRouter:
                         )
                         health.record_failure("model_not_found")
                         last_error = e
-                        break  # Do not retry invalid model configurations
+                        break
 
                     if error_type == "rate_limit":
+                        retry_after = self._extract_retry_after(e)
                         logger.warning(
-                            f"LLM Provider '{provider.name}' rate limited (HTTP 429/TPD). "
+                            f"LLM Provider '{provider.name}' rate limited (HTTP 429/TPD, retry_after={retry_after}). "
                             f"Failing over to next provider..."
                         )
-                        health.record_failure("rate_limit")
+                        health.record_failure("rate_limit", retry_after=retry_after)
                         last_error = e
-                        break  # Immediately failover to next provider
+                        break
+
+                    if error_type in ("timeout", "connection"):
+                        logger.warning(
+                            f"LLM Provider '{provider.name}' failed ({error_type}) — failing over immediately..."
+                        )
+                        health.record_failure(error_type)
+                        last_error = e
+                        break
 
                     logger.warning(
                         f"Provider {provider.name} attempt {attempt+1} failed: "
@@ -244,7 +271,7 @@ class LLMRouter:
                     )
 
                     if attempt < self.max_retries_per_provider - 1:
-                        await asyncio.sleep(1 * (attempt + 1))
+                        await asyncio.sleep(0.3 * (attempt + 1))
                     else:
                         health.record_failure(error_type)
 
@@ -334,6 +361,24 @@ class LLMRouter:
         error_msg = f"All LLM providers failed for structured generation. Last error: {last_error}"
         logger.error(error_msg)
         raise RuntimeError(error_msg)
+
+    @staticmethod
+    def _extract_retry_after(error: Exception) -> Optional[float]:
+        """Extract provider-recommended retry delay in seconds from rate-limit errors."""
+        msg = str(error)
+        m_sec = re.search(r"try again in\s+(\d+(?:\.\d+)?)s", msg, re.IGNORECASE)
+        if m_sec:
+            try:
+                return float(m_sec.group(1))
+            except ValueError:
+                pass
+        m_ms = re.search(r"try again in\s+(\d+(?:\.\d+)?)ms", msg, re.IGNORECASE)
+        if m_ms:
+            try:
+                return float(m_ms.group(1)) / 1000.0
+            except ValueError:
+                pass
+        return None
 
     @staticmethod
     def _classify_error(error: Exception) -> str:

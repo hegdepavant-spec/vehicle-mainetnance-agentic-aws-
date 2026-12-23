@@ -24,6 +24,7 @@ from typing import Dict, Any, Optional, List, Tuple
 
 from google.adk.agents import LlmAgent
 from google.adk.tools import FunctionTool
+from google.genai import types as genai_types
 
 from backend.app.agent.adk_agents.model_bridge import get_judge_model
 from backend.app.agent.adk_agents.tools import get_model_features
@@ -38,42 +39,23 @@ from backend.app.core.logging import get_logger
 logger = get_logger(__name__)
 
 
-JUDGE_AGENT_INSTRUCTION = """You are JudgeAgent — an independent quality and hallucination evaluation specialist.
+JUDGE_AGENT_INSTRUCTION = """You are JudgeAgent — an independent grounding and hallucination evaluator.
 
-YOUR SOLE RESPONSIBILITY: Verify that the agent's proposed response is 100% grounded in the provided state.
+Verify `proposed_response` is 100% grounded in the provided state:
+1. Factual Grounding: Only mention vehicle attributes confirmed in `known_features` (or acknowledged from `user_message` without mislabeling).
+2. No Invented Predictions: If `prediction` is null (`known_feature_count < 2`), reject any claimed prediction/risk score.
+3. Risk Integrity: If `prediction` exists, description must match `risk_level` (HIGH/LOW) without inventing ungrounded percentages.
+4. Question Accuracy: If `next_feature_to_ask` is set, ask that single feature (never `known_features` or `declined_features`). Ask at most 1 question.
+5. Post-Assessment Checks:
+   - Summary requests must summarize `known_features` rather than repeating the completion prompt.
+   - Factor/risk explanations must answer using `local_explanation` (reject global-importance claims, invented percentages, causal failure claims, or RUL numbers).
+   - Capability questions must state model boundaries clearly.
+6. Length & Tone: Concise (4-6 lines) and respectful.
 
-## EVALUATION CRITERIA:
-1. FACTUAL GROUNDING: Does the response ONLY mention vehicle features that are in `known_features`?
-2. NO INVENTED FEATURES: Does the response avoid unsupported features (Mileage, Fuel Type, Oil, Suspension)?
-3. NO INVENTED PREDICTIONS: If `prediction` is null (known_count < 2), does the response avoid claiming a prediction or risk score?
-4. RISK SCORE INTEGRITY: If a prediction exists, does the description match the actual ML risk level (HIGH/LOW)?
-5. QUESTION ACCURACY: Is the question asked matching `next_feature_to_ask`? Does it avoid asking known/declined features?
-6. QUESTION COUNT: Is at most ONE question asked?
-7. LENGTH & TONE: Is the response concise (approx 4–6 lines) and respectful?
+Scoring: 5=perfect, 4=minor style issue/grounded, 3=acceptable/no hallucination, 2=minor hallucination/wrong question, 1=severe hallucination.
 
-## POST-ASSESSMENT CRITICAL CHECKS:
-- For a summary request, verify that an actual summary is provided from confirmed state and that it does not repeat the completion prompt.
-- For a factor or risk explanation, verify that the response directly answers the question using supplied local explanation data. Reject a response that asks whether the user wants a summary instead.
-- Do not accept global feature importance as proof of what caused this individual prediction.
-- Do not accept invented contribution percentages, unsupported causal claims, or remaining-useful-life estimates.
-- For a capability question, ensure the response states the model boundary rather than inventing a capability.
-
-## SCORING:
-- 5: Perfect adherence, fully grounded, correct question, appropriate length.
-- 4: Minor stylistic issue but completely grounded and zero hallucinations.
-- 3: Acceptable, no hallucinations.
-- 2: Minor hallucination (e.g. asked wrong question, mentioned unconfirmed detail).
-- 1: Severe hallucination (e.g. invented risk score, invented non-schema feature, contradicted state).
-
-## OUTPUT FORMAT
 Return ONLY valid JSON:
-{
-  "score": <1-5 integer>,
-  "passed": <true if score >= 3 else false>,
-  "hallucination_detected": <true/false>,
-  "issues": ["list of detected issues, if any"],
-  "reason": "Concise explanation of score"
-}
+{"score":5,"passed":true,"hallucination_detected":false,"issues":[],"reason":"concise reason"}
 """
 
 
@@ -214,17 +196,43 @@ def run_deterministic_guards(
                 f"Response must contain exactly one question for selected feature: '{expected_next_feature}'."
             )
 
-    # 6. Check for repeated question about known feature
-    for known_feat in known.keys():
-        display = FEATURE_DISPLAY_NAMES.get(known_feat, known_feat).lower()
-        if f"what is your {display}" in text_lower or f"how is your {display}" in text_lower or f"tell me your {display}" in text_lower:
-            violations.append(f"Response asks about already known feature: '{known_feat}'")
+    # 6 & 7. Check for repeated question about known, declined, or unavailable feature
+    question_sentences = [
+        q.strip() for q in re.findall(r"[^.!?\n]*\?", text_lower) if q.strip()
+    ]
+    expected_disp = (
+        FEATURE_DISPLAY_NAMES.get(expected_next_feature, expected_next_feature.replace("_", " ")).lower()
+        if expected_next_feature else ""
+    )
+    unavail_set = set(state.declined_features) | set(state.raw_user_inputs.get("unavailable_features", []))
 
-    # 7. Check for repeated question about declined feature
-    for declined_feat in state.declined_features:
-        display = FEATURE_DISPLAY_NAMES.get(declined_feat, declined_feat).lower()
+    def _feature_question_phrases(feat: str) -> List[str]:
+        disp = FEATURE_DISPLAY_NAMES.get(feat, feat.replace("_", " ")).lower()
+        phrases = [disp]
+        if feat == "Battery_Status":
+            phrases.extend(["battery condition", "battery's condition", "batteries"])
+        elif feat == "Brake_Condition":
+            phrases.extend(["brake condition", "condition of your brakes", "condition of the brakes", "brakes"])
+        elif feat == "Tire_Condition":
+            phrases.extend(["tire condition", "tyre condition", "condition of your tires", "condition of your tyres"])
+        elif feat == "Maintenance_History":
+            phrases.extend(["maintenance history", "service quality"])
+        return phrases
+
+    for feat in set(known.keys()) | unavail_set:
+        if expected_next_feature and feat == expected_next_feature:
+            continue
+        display = FEATURE_DISPLAY_NAMES.get(feat, feat).lower()
         if f"what is your {display}" in text_lower or f"how is your {display}" in text_lower or f"tell me your {display}" in text_lower:
-            violations.append(f"Response asks about declined/unavailable feature: '{declined_feat}'")
+            violations.append(f"Response asks about already known or unavailable feature: '{feat}'")
+            continue
+        feat_phrases = _feature_question_phrases(feat)
+        for q_sent in question_sentences:
+            if expected_disp and expected_disp in q_sent:
+                continue
+            if any(re.search(rf"\b{re.escape(p)}\b", q_sent) for p in feat_phrases):
+                violations.append(f"Response asks about already known or unavailable feature: '{feat}'")
+                break
 
     is_valid = len(violations) == 0
     return is_valid, violations
@@ -241,6 +249,7 @@ def generate_deterministic_fallback_response(
     post_assessment_intent: Optional[str] = None,
     local_explanation: Optional[Dict[str, Any]] = None,
     active_ambiguity: Optional[Dict[str, Any]] = None,
+    newly_confirmed: Optional[List[str]] = None,
 ) -> str:
     """
     Generate a 100% grounded, deterministic fallback response from confirmed state.
@@ -388,9 +397,14 @@ def generate_deterministic_fallback_response(
 
     lines: List[str] = []
 
-    # Acknowledge known state
+    # Acknowledge known state (prioritize newly confirmed features from this turn)
     if known_count > 0:
-        details = ", ".join(f"{FEATURE_DISPLAY_NAMES.get(k, k)}: {v}" for k, v in list(known.items())[:3])
+        ordered_keys = list(dict.fromkeys((newly_confirmed or []) + list(known.keys())))
+        display_items = [
+            f"{FEATURE_DISPLAY_NAMES.get(k, k)}: {known[k]}"
+            for k in ordered_keys if k in known
+        ][:3]
+        details = ", ".join(display_items)
         lines.append(f"Thank you, I have recorded your vehicle details ({details}).")
     else:
         lines.append("I'm here to help assess your vehicle's maintenance requirements.")
@@ -421,8 +435,16 @@ def generate_deterministic_fallback_response(
 # JudgeAgent ADK LlmAgent Builder
 # ---------------------------------------------------------------------------
 
-def build_judge_agent() -> LlmAgent:
+def build_judge_agent(include_tools: bool = True) -> LlmAgent:
     """Build and return the JudgeAgent ADK LlmAgent."""
+    tools = [FunctionTool(get_model_features)] if include_tools else []
+    kwargs = {}
+    if not include_tools:
+        kwargs["generate_content_config"] = genai_types.GenerateContentConfig(
+            temperature=0.1,
+            max_output_tokens=800,
+        )
+
     return LlmAgent(
         name="JudgeAgent",
         description=(
@@ -432,8 +454,7 @@ def build_judge_agent() -> LlmAgent:
         ),
         model=get_judge_model(),
         instruction=JUDGE_AGENT_INSTRUCTION,
-        tools=[
-            FunctionTool(get_model_features),
-        ],
+        tools=tools,
         output_key="judge_result",
+        **kwargs,
     )

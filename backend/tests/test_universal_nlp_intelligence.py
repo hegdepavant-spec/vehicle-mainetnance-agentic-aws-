@@ -739,3 +739,326 @@ class TestComprehensiveNlpImprovements:
         assert next_feat != "Last_Service_Date"
 
 
+# ==============================================================================
+# Phase 8 Deep Audit Regression Suite (All 19 Features + Full Pipeline)
+# ==============================================================================
+
+class TestDeepAuditNlpAndPipeline:
+
+    @pytest.mark.parametrize("phrase", [
+        "battery has no problem",
+        "My battery is good.",
+        "There is nothing wrong with my battery.",
+        "Battery is working fine.",
+        "My battery is perfectly fine.",
+        "Battery condition is healthy.",
+        "The battery works properly.",
+        "No issues with the battery.",
+        "Battery is in good condition.",
+        "My battery is completely okay.",
+        "Battery is functioning normally.",
+    ])
+    def test_good_battery_semantic_expressions(self, phrase):
+        """All semantically equivalent healthy battery expressions map to Good without inventing Reported_Issues=0."""
+        ext = extract_explicit_facts(phrase, current_question_feature="Battery_Status")
+        extracted = {f["name"]: f["value"] for f in ext["extracted_features"]}
+        assert extracted.get("Battery_Status") == "Good", f"Failed for: {phrase}"
+        assert "Reported_Issues" not in extracted, f"Falsely set Reported_Issues for: {phrase}"
+
+    @pytest.mark.parametrize("phrase", [
+        "My battery is dying.",
+        "Battery is not holding charge.",
+        "Battery keeps draining.",
+        "I need to jump-start my car frequently.",
+    ])
+    def test_battery_symptoms_never_forced_to_weak(self, phrase):
+        """Operational battery symptoms are captured in symptoms['battery'] and never auto-set Battery_Status='Weak'."""
+        ext = extract_explicit_facts(phrase, current_question_feature="Battery_Status")
+        extracted = {f["name"]: f["value"] for f in ext["extracted_features"]}
+        assert "Battery_Status" not in extracted, f"Symptom forced condition for: {phrase}"
+        assert "battery" in ext["symptoms"], f"Missing battery symptom for: {phrase}"
+
+    def test_battery_weak_and_negation_relationships(self):
+        """Distinguish explicit weak expressions vs unconfirmed negations."""
+        for weak_phrase in ("Battery is weak.", "Battery performance is poor.", "Battery is getting weaker."):
+            ext = extract_explicit_facts(weak_phrase, current_question_feature="Battery_Status")
+            extracted = {f["name"]: f["value"] for f in ext["extracted_features"]}
+            assert extracted.get("Battery_Status") == "Weak", f"Failed for: {weak_phrase}"
+
+        # Negating Weak must NOT classify as Weak or invent Good
+        for neg_weak in ("Battery is not weak.", "I don't think the battery is weak."):
+            ext = extract_explicit_facts(neg_weak, current_question_feature="Battery_Status")
+            extracted = {f["name"]: f["value"] for f in ext["extracted_features"]}
+            assert "Battery_Status" not in extracted, f"Incorrectly classified negation: {neg_weak}"
+
+    def test_multi_fact_with_multiple_components_no_cross_clause_contamination(self):
+        """'My battery is good, brakes are worn out and my car is 5 years old.' extracts all 3 without false contradiction."""
+        ext = extract_explicit_facts(
+            "My battery is good, brakes are worn out and my car is 5 years old.",
+            current_question_feature="Tire_Condition",
+        )
+        extracted = {f["name"]: f["value"] for f in ext["extracted_features"]}
+        assert extracted.get("Battery_Status") == "Good"
+        assert extracted.get("Brake_Condition") == "Worn Out"
+        assert extracted.get("Vehicle_Age") == 5
+        assert ext["contradictions"] == []
+
+    def test_llm_firewall_blocks_symptom_and_negation_overreach(self):
+        """constrain_extraction_to_explicit_facts blocks LLM over-inference on symptoms, negations, and component 'no problem'."""
+        # LLM wrongly maps symptom -> Weak
+        merged_symp = constrain_extraction_to_explicit_facts(
+            {"extracted_features": [{"name": "Battery_Status", "value": "Weak"}]},
+            "Battery keeps dying.",
+            current_question_feature="Battery_Status",
+        )
+        assert not any(f["name"] == "Battery_Status" for f in merged_symp["extracted_features"])
+
+        # LLM wrongly maps "battery is not weak" -> Weak
+        merged_neg = constrain_extraction_to_explicit_facts(
+            {"extracted_features": [{"name": "Battery_Status", "value": "Weak"}]},
+            "I don't think the battery is weak.",
+            current_question_feature="Battery_Status",
+        )
+        assert not any(f["name"] == "Battery_Status" for f in merged_neg["extracted_features"])
+
+        # LLM wrongly adds Reported_Issues=0 on "battery has no problem"
+        merged_comp = constrain_extraction_to_explicit_facts(
+            {"extracted_features": [
+                {"name": "Battery_Status", "value": "Good"},
+                {"name": "Reported_Issues", "value": 0},
+            ]},
+            "battery has no problem",
+            current_question_feature="Battery_Status",
+        )
+        extracted = {f["name"]: f["value"] for f in merged_comp["extracted_features"]}
+        assert extracted.get("Battery_Status") == "Good"
+        assert "Reported_Issues" not in extracted
+
+        # Unsupported values rejected safely
+        merged_invalid = constrain_extraction_to_explicit_facts(
+            {"extracted_features": [
+                {"name": "Battery_Status", "value": "Broken"},
+                {"name": "Suspension", "value": "Bad"},
+            ]},
+            "something",
+        )
+        assert merged_invalid["extracted_features"] == []
+
+    def test_all_19_features_natural_language_expressions(self):
+        """Verify natural language extraction coverage across all 19 trained-model features."""
+        cur_year = datetime.now().year
+        cases = [
+            ("Car has run 45k.", None, "Mileage", 45000),
+            ("Odometer reading is 45,000.", None, "Odometer_Reading", 45000),
+            ("It's a five-year-old car.", None, "Vehicle_Age", 5),
+            ("Bought it in 2021.", None, "Vehicle_Age", cur_year - 2021),
+            ("Three things need attention.", None, "Reported_Issues", 3),
+            ("Engine size is 1.5 litre.", None, "Engine_Size", 1500),
+            ("Paying 18k insurance premium.", None, "Insurance_Premium", 18000),
+            ("Serviced 4 times.", None, "Service_History", 4),
+            ("Had 1 minor accident.", None, "Accident_History", 1),
+            ("15", "Fuel_Efficiency", "Fuel_Efficiency", 15.0),
+            ("Nothing wrong with the tyres.", "Tire_Condition", "Tire_Condition", "Good"),
+            ("Nothing wrong with my brakes.", "Brake_Condition", "Brake_Condition", "Good"),
+            ("Battery has no problem.", "Battery_Status", "Battery_Status", "Good"),
+            ("Serviced regularly.", "Maintenance_History", "Maintenance_History", "Good"),
+            ("Never missed scheduled servicing.", "Maintenance_History", "Maintenance_History", "Good"),
+            ("Service history is poor.", "Maintenance_History", "Maintenance_History", "Poor"),
+            ("Electric vehicle.", None, "Fuel_Type", "Electric"),
+            ("It's a stick shift.", None, "Transmission_Type", "Manual"),
+            ("I'm the second owner.", None, "Owner_Type", "Second"),
+            ("I drive a sedan.", None, "Vehicle_Model", "Car"),
+            ("Last serviced on 2025-11-10.", None, "Last_Service_Date", "2025-11-10"),
+            ("Warranty expiry date is 15 May 2027.", None, "Warranty_Expiry_Date", "2027-05-15"),
+        ]
+        for msg, cq, expected_feat, expected_val in cases:
+            ext = extract_explicit_facts(msg, current_question_feature=cq)
+            extracted = {f["name"]: f["value"] for f in ext["extracted_features"]}
+            assert extracted.get(expected_feat) == expected_val, f"Failed for {msg!r}: got {extracted}"
+
+        # Mileage with explicit units preserves observation without forced conversion
+        ext_units = extract_explicit_facts("My car has covered 45000 kilometres.")
+        assert ext_units["unverified_unit_features"]["Mileage"]["value"] == 45000
+
+    def test_state_persistence_and_guard_prevents_repeated_question(self):
+        """State serialization preserves confirmed features and deterministic guards block repeated questions."""
+        from backend.app.agent.adk_agents.judge_agent import run_deterministic_guards
+        from backend.app.agent.state.feature_selector import get_next_question_feature
+
+        state = AgentState(conversation_id="test_persist_battery")
+        state.update_feature("Vehicle_Age", 5, "known")
+        state.mark_asked("Battery_Status")
+
+        ext = extract_explicit_facts("battery has no problem", current_question_feature="Battery_Status")
+        apply_structured_extraction(state, ext, raw_user_message="battery has no problem")
+
+        assert state.feature_state["Battery_Status"]["value"] == "Good"
+        assert state.feature_state["Battery_Status"]["status"] == "known"
+        assert state.current_question_feature is None
+
+        # Restore from persisted JSON
+        restored = AgentState.from_json(state.to_json(), conversation_id="test_persist_battery")
+        assert restored.get_known_features() == {"Vehicle_Age": 5, "Battery_Status": "Good"}
+        next_feat = get_next_question_feature(restored)
+        assert next_feat != "Battery_Status"
+
+        # Guard rejects LLM response that repeats Battery_Status question when next_feat is different
+        ok, violations = run_deterministic_guards(
+            response_text="Got it. How would you describe your battery condition — New, Good, or Weak?",
+            state=restored,
+            prediction=None,
+            expected_next_feature=next_feat,
+        )
+        assert ok is False
+        assert any("Battery_Status" in v for v in violations)
+
+    @pytest.mark.asyncio
+    async def test_e2e_runner_battery_has_no_problem_and_alternatives(self, monkeypatch):
+        """Full ADKAgentRunner turn verification for 'battery has no problem' and semantic alternatives."""
+        from backend.app.agent.adk_agents.runner import ADKAgentRunner
+        from backend.app.agent.tools.prediction_tools import execute_prediction_gate
+
+        for user_reply in (
+            "battery has no problem",
+            "There is nothing wrong with my battery.",
+            "Battery is functioning normally.",
+            "Good.",
+        ):
+            runner = ADKAgentRunner()
+            runner._initialized = True
+
+            # Simulate an uncooperative InputAgent that fails to understand natural phrasing
+            async def weak_input_agent(_context):
+                return {"extracted_features": [], "user_intent": "inform"}
+
+            async def response_agent(context):
+                next_f = context.get("next_feature_to_ask")
+                return f"Thanks, I've noted that your battery status is Good. Could you share the {next_f.replace('_', ' ').lower()}?"
+
+            async def judge_agent(**_kwargs):
+                return {"score": 5, "passed": True, "reason": "grounded"}
+
+            monkeypatch.setattr(runner, "_run_input_agent", weak_input_agent)
+            monkeypatch.setattr(runner, "_run_response_agent", response_agent)
+            monkeypatch.setattr(runner, "_run_judge_agent", judge_agent)
+
+            state = AgentState(conversation_id="test_e2e_battery")
+            # Pre-confirm 1 feature (< 2 so prediction gate is blocked before turn 2)
+            state.update_feature("Vehicle_Age", 5, "known")
+            assert execute_prediction_gate(state)["allowed"] is False
+
+            # Assistant previously asked Battery_Status
+            state.mark_asked("Battery_Status")
+            res = await runner.run_turn(
+                user_message=user_reply,
+                conversation_id="test_e2e_battery",
+                agent_state=state,
+                conversation_history=[
+                    {"role": "assistant", "content": "How would you describe the vehicle's battery condition — New, Good, Weak?"}
+                ],
+            )
+
+            assert state.feature_state["Battery_Status"]["value"] == "Good", f"Failed for {user_reply}"
+            assert state.feature_state["Battery_Status"]["status"] == "known"
+            assert state.feature_state["Vehicle_Age"]["value"] == 5
+            assert state.current_question_feature != "Battery_Status"
+            question_part = res["response"].split("?")[0].split(".")[-1].lower()
+            assert "battery" not in question_part
+            assert res["prediction"] is not None  # Now 2 known features -> ML prediction executed
+            assert res["judge_result"]["passed"] is True
+
+
+# ==============================================================================
+# Spelling Mistakes, Phonetic Typos & Informal Language Matrix
+# ==============================================================================
+
+class TestTypoToleranceAndInformalLanguage:
+
+    def test_required_prompt_typo_examples_and_raw_preservation(self):
+        """Verify all required typo/phonetic/informal examples while preserving original raw_user_message."""
+        # 1. "battry has no problm" -> Battery_Status = Good
+        ext1 = extract_explicit_facts("battry has no problm", current_question_feature="Battery_Status")
+        extracted1 = {f["name"]: f["value"] for f in ext1["extracted_features"]}
+        assert extracted1.get("Battery_Status") == "Good"
+        assert "Reported_Issues" not in extracted1
+        assert ext1["raw_user_message"] == "battry has no problm"
+
+        # 2. "my battry is wek" -> Battery_Status = Weak
+        ext2 = extract_explicit_facts("my battry is wek", current_question_feature="Battery_Status")
+        extracted2 = {f["name"]: f["value"] for f in ext2["extracted_features"]}
+        assert extracted2.get("Battery_Status") == "Weak"
+        assert ext2["raw_user_message"] == "my battry is wek"
+
+        # 3. "braks are gud" -> Brake_Condition = Good
+        ext3 = extract_explicit_facts("braks are gud", current_question_feature="Brake_Condition")
+        extracted3 = {f["name"]: f["value"] for f in ext3["extracted_features"]}
+        assert extracted3.get("Brake_Condition") == "Good"
+
+        # 4. "engin makin noize" -> engine symptom, no confirmed categorical feature
+        ext4 = extract_explicit_facts("engin makin noize")
+        assert ext4["extracted_features"] == []
+        assert ext4["symptoms"].get("engine") == "engin makin noize"
+
+        # 5. "car is not runing proply" -> general performance complaint, no confirmed feature
+        ext5 = extract_explicit_facts("car is not runing proply")
+        assert ext5["extracted_features"] == []
+        assert ext5["symptoms"].get("general") == "car is not runing proply"
+
+        # 6. "i havnt done servis recently" -> negative service statement, no invented Last_Service_Date
+        ext6 = extract_explicit_facts("i havnt done servis recently", current_question_feature="Last_Service_Date")
+        assert ext6["extracted_features"] == []
+        assert "Last_Service_Date" not in ext6["temporal_candidates"]
+        assert any("Negative service-recency" in obs for obs in ext6["raw_observations"])
+
+    def test_typos_across_all_supported_feature_categories(self):
+        """Spelling mistakes across numerical, categorical, and date categories normalize accurately."""
+        cases = [
+            ("bateri is fine", None, "Battery_Status", "Good"),
+            ("batterry is weakk", None, "Battery_Status", "Weak"),
+            ("tyers r worn out", None, "Tire_Condition", "Worn Out"),
+            ("maintanance is avrage", None, "Maintenance_History", "Average"),
+            ("my vehical is 2 yrs old", None, "Vehicle_Age", 2),
+            ("servied 3 times", None, "Service_History", 3),
+            ("milage is 45k", None, "Mileage", 45000),
+            ("odometor shows 60000", None, "Odometer_Reading", 60000),
+            ("no acidents", None, "Accident_History", 0),
+            ("3 problms", None, "Reported_Issues", 3),
+            ("petrl car", None, "Fuel_Type", "Petrol"),
+            ("autmatic gearbx", None, "Transmission_Type", "Automatic"),
+            ("last servisd on 2025-11-10", None, "Last_Service_Date", "2025-11-10"),
+        ]
+        for msg, cq, feat, expected in cases:
+            ext = extract_explicit_facts(msg, current_question_feature=cq)
+            extracted = {f["name"]: f["value"] for f in ext["extracted_features"]}
+            assert extracted.get(feat) == expected, f"Failed for typo case {msg!r}: got {extracted}"
+            assert ext["raw_user_message"] == msg
+
+    def test_typo_normalization_preserves_negation_and_avoids_word_confusion(self):
+        """Typo correction never flips negation, confuses distinct English words, or accepts unsupported values."""
+        # Negation preserved even with typos
+        ext_neg = extract_explicit_facts("battry is not wek", current_question_feature="Battery_Status")
+        assert not any(f["name"] == "Battery_Status" for f in ext_neg["extracted_features"])
+
+        # Similar non-automotive words ("times", "back", "hot", "door", "had") are never rewritten to automotive terms
+        norm = normalize_typos_and_informal_tokens("my tires are ok, 3 times back door hot had")
+        assert "times" in norm
+        assert "back" in norm
+        assert "hot" in norm
+        assert "door" in norm
+        assert "had" in norm
+
+        # Multiple spelling mistakes in a single message
+        ext_multi = extract_explicit_facts("my battry is wek, braks are gud, and no acidents")
+        extracted_multi = {f["name"]: f["value"] for f in ext_multi["extracted_features"]}
+        assert extracted_multi.get("Battery_Status") == "Weak"
+        assert extracted_multi.get("Brake_Condition") == "Good"
+        assert extracted_multi.get("Accident_History") == 0
+
+        # Domain guard still rejects off-topic messages containing typos
+        from backend.app.agent.domain_guard import DomainGuard
+        in_domain, _ = DomainGuard.is_in_domain("Tell me a joke")
+        assert in_domain is False
+
+
+
+

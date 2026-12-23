@@ -37,10 +37,15 @@ async def lifespan(app: FastAPI):
     # Initialize Database tables
     await init_db()
 
-    # Initialize ML Predictor
+    # Initialize ML Predictor & pre-warm local SHAP explainer
     predictor = get_predictor()
     if predictor.is_loaded:
         logger.info("ML Predictor ready.")
+        try:
+            from backend.app.ml.explainer import get_local_explainer
+            get_local_explainer()
+        except Exception as exc:
+            logger.warning(f"Local SHAP explainer warmup skipped: {exc}")
     else:
         logger.warning("ML Predictor failed to load during startup.")
 

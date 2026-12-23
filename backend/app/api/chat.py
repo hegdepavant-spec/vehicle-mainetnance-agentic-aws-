@@ -70,7 +70,6 @@ async def chat_stream_endpoint(
         ):
             # Format as SSE
             yield f"data: {json.dumps(chunk)}\n\n"
-            await asyncio.sleep(0.01)
 
     return StreamingResponse(
         event_generator(),

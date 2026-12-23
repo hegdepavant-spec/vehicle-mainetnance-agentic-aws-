@@ -19,13 +19,13 @@ class OpenAICompatibleProvider(LLMProvider):
     """
 
     def __init__(self, name: str, model: str, api_key: str, 
-                 base_url: Optional[str] = None, **kwargs):
+                 base_url: Optional[str] = None, timeout: float = 12.0, **kwargs):
         super().__init__(name, model, api_key, base_url, **kwargs)
         
         self.client = AsyncOpenAI(
             api_key=api_key,
             base_url=base_url,
-            timeout=30.0,
+            timeout=timeout,
             max_retries=0,  # We handle retries in the router
         )
 

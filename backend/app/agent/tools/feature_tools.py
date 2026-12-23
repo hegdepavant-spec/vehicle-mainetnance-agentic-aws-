@@ -111,90 +111,230 @@ _SUMMARY_NO_PATTERNS = (
 )
 
 _CANONICAL_DOMAIN_TARGETS = [
-    "battery", "brakes", "tires", "engine", "transmission", "steering", "exhaust",
-    "service", "serviced", "maintenance", "replaced", "changed",
-    "year", "years", "month", "months", "week", "weeks", "ago",
-    "good", "average", "poor", "worn", "weak",
+    # Components & systems
+    "battery", "brake", "brakes", "tire", "tires", "engine", "motor",
+    "transmission", "gearbox", "steering", "exhaust", "vehicle",
+    # Actions & states
+    "service", "serviced", "servicing", "maintenance", "replaced", "changed",
+    "installed", "working", "functioning", "running", "making", "properly",
+    "normally", "regularly", "healthy", "recently", "approximately",
+    # Time & quantities
+    "year", "years", "month", "months", "week", "weeks", "ago", "times",
+    "mileage", "odometer", "efficiency", "insurance", "premium", "warranty",
+    "expiry", "accident", "accidents", "owner", "kilometres", "miles",
+    # Categories & symptoms
+    "good", "average", "poor", "worn", "weak", "problem", "problems",
+    "issue", "issues", "noise", "sound", "squeaking", "grinding",
+    "vibration", "draining", "dying", "overheating", "temperature",
+    "petrol", "diesel", "electric", "automatic", "manual", "sedan",
+    "hatchback", "motorcycle", "pickup", "truck",
 ]
 
+# Real English words and negation tokens that must NEVER be fuzzy-rewritten into
+# another automotive domain term (protects negation and avoids word confusion).
+_PROTECTED_WORDS = set(_NEGATION_WORDS) | {
+    "havent", "haven't", "hasnt", "hasn't", "didnt", "didn't", "wouldnt", "wouldn't",
+    "couldnt", "couldn't", "shouldnt", "shouldn't", "nothing", "none", "zero",
+    "times", "time", "back", "door", "hot", "had", "was", "were", "have", "has",
+    "old", "new", "far", "out", "fine", "well", "high", "low", "much", "more",
+    "less", "most", "best", "last", "next", "past", "many", "some", "very",
+    "just", "only", "also", "even", "both", "this", "that", "them", "they",
+    "with", "from", "been", "will", "would", "could", "should", "about",
+    "around", "since", "when", "what", "which", "where", "there", "their",
+    "your", "mine", "ours", "work", "working", "works", "made", "make", "makes",
+    "take", "takes", "give", "gives", "need", "needs", "feel", "feels", "seem",
+    "seems", "look", "looks", "keep", "keeps", "hold", "holds", "start",
+    "starts", "stop", "drive", "driving", "driven", "run", "runs", "done",
+    "doing", "going", "goes", "show", "shows", "read", "reads", "cost",
+    "costs", "pay", "paying", "paid", "buy", "bought", "own", "owned",
+    "used", "using", "car", "van", "bus", "auto", "type", "part", "long",
+    "hard", "fast", "slow", "soft", "loud", "flat", "bald", "dead", "cold",
+    "warm", "cool", "full", "half", "mile", "days", "name", "date", "road",
+    "trip", "minor", "major", "small", "clean", "title", "today", "maybe",
+    "guess", "think", "really", "actually", "check", "later", "share",
+}
+
+# Short (<4 chars) slang/phonetic abbreviations and explicit informal contractions
 _COMMON_TYPO_MAP = {
-    # Components & Systems
-    "batteru": "battery",
-    "battry": "battery",
-    "batry": "battery",
-    "braks": "brakes",
-    "brak": "brake",
-    "brackes": "brakes",
-    "braking": "braking",
-    "tyrs": "tires",
-    "tirs": "tires",
-    "engne": "engine",
-    "engn": "engine",
-    "transmision": "transmission",
-    "transmison": "transmission",
-    "stering": "steering",
-    "exaust": "exhaust",
-    "temprature": "temperature",
-    # Service & Maintenance actions
-    "servisd": "serviced",
-    "servce": "service",
-    "maintanence": "maintenance",
-    "maintainance": "maintenance",
-    "maintenence": "maintenance",
-    "replacd": "replaced",
-    "repalced": "replaced",
-    "chnged": "changed",
-    # Distance & Metrics
-    "miledge": "mileage",
-    "odometre": "odometer",
-    "odometor": "odometer",
-    # Time units & adverbs
+    "gud": "good",
+    "wek": "weak",
+    "por": "poor",
     "yer": "year",
     "yers": "years",
+    "mth": "month",
     "mnth": "month",
     "mnths": "months",
     "mths": "months",
     "agoo": "ago",
-    "aproximately": "approximately",
     "aprox": "approx",
-    # Categorical ratings & symptoms
-    "god": "good",
-    "gud": "good",
-    "goof": "good",
-    "avrage": "average",
-    "por": "poor",
-    "wek": "weak",
-    "squeeking": "squeaking",
+    "aproximately": "approximately",
+    "avg": "average",
+    # Informal negative contractions (preserve negation meaning!)
+    "havnt": "haven't",
+    "havent": "haven't",
+    "hasnt": "hasn't",
+    "didnt": "didn't",
+    "doesnt": "doesn't",
+    "isnt": "isn't",
+    "arent": "aren't",
+    "cant": "can't",
+    "wont": "won't",
+    # Informal dropped-g participles
+    "makin": "making",
+    "runnin": "running",
+    "workin": "working",
+    "drivin": "driving",
+    "squeakin": "squeaking",
+    "grindin": "grinding",
+    "leakin": "leaking",
+    "startin": "starting",
 }
 
-def normalize_typos_and_informal_tokens(text: str) -> str:
+_CONTEXT_FEATURE_TARGETS: Dict[str, Tuple[str, ...]] = {
+    "Battery_Status": ("battery", "good", "weak", "working", "functioning", "properly", "problem", "issues"),
+    "Brake_Condition": ("brake", "brakes", "good", "worn", "working", "properly", "squeaking", "grinding", "noise"),
+    "Tire_Condition": ("tire", "tires", "good", "worn", "working", "properly", "pressure", "noise"),
+    "Maintenance_History": ("maintenance", "service", "serviced", "servicing", "good", "average", "poor", "regularly"),
+    "Service_History": ("service", "serviced", "services", "times", "recently"),
+    "Last_Service_Date": ("service", "serviced", "year", "years", "month", "months", "ago", "recently"),
+    "Reported_Issues": ("problem", "problems", "issue", "issues", "noise"),
+    "Mileage": ("mileage", "kilometres", "miles"),
+    "Odometer_Reading": ("odometer", "kilometres", "miles"),
+    "Accident_History": ("accident", "accidents"),
+    "Fuel_Type": ("petrol", "diesel", "electric"),
+    "Transmission_Type": ("transmission", "gearbox", "automatic", "manual"),
+    "Vehicle_Model": ("vehicle", "sedan", "hatchback", "motorcycle", "pickup", "truck"),
+    "Engine_Size": ("engine", "motor"),
+}
+
+
+def _phonetic_key(word: str) -> str:
+    """Compute a lightweight domain phonetic skeleton (collapses repeats & phonetic equivalents)."""
+    w = re.sub(r"(.)\1+", r"\1", word.lower())
+    w = w.replace("ph", "f").replace("z", "s").replace("ck", "k").replace("y", "i")
+    return w
+
+
+def _consonant_skeleton(word: str) -> str:
+    """Extract consonant skeleton keeping leading vowel if word starts with one."""
+    pk = _phonetic_key(word)
+    if not pk:
+        return ""
+    lead = pk[0] if pk[0] in "aeiou" else ""
+    cons = re.sub(r"[aeiou]", "", pk)
+    return lead + cons
+
+
+def _match_domain_typo(
+    clean_w: str,
+    context_tokens: set,
+    current_question_feature: Optional[str] = None,
+) -> Optional[str]:
     """
-    Produce a typo-normalized shadow copy of the text using rapidfuzz token similarity.
-    Does NOT mutate the original user text string.
-    Only corrects genuine typos; strictly preserves valid domain terms, syntax, and phrasing.
+    Context-aware and phonetic typo resolver for tokens with len >= 4.
+    Returns canonical target or None (leaves ambiguous/unrelated tokens untouched).
+    """
+    c_pk = _phonetic_key(clean_w)
+    c_skel = _consonant_skeleton(clean_w)
+    active_boost_targets = set(_CONTEXT_FEATURE_TARGETS.get(current_question_feature or "", ()))
+    for feat_targets in _CONTEXT_FEATURE_TARGETS.values():
+        if context_tokens & set(feat_targets):
+            active_boost_targets.update(feat_targets)
+
+    scored: List[Tuple[float, str]] = []
+    for target in _CANONICAL_DOMAIN_TARGETS:
+        t_pk = _phonetic_key(target)
+        t_skel = _consonant_skeleton(target)
+
+        # Require compatible word length so short words don't over-match long words
+        if abs(len(clean_w) - len(target)) > 3:
+            continue
+
+        raw_score = fuzz.ratio(clean_w, target)
+        pk_score = fuzz.ratio(c_pk, t_pk)
+        skel_bonus = 8.0 if (c_skel and c_skel == t_skel and len(c_skel) >= 3) else 0.0
+        first_char_bonus = 3.0 if clean_w[0] == target[0] else (-6.0 if c_pk[:1] != t_pk[:1] else 0.0)
+        ctx_bonus = 4.0 if target in active_boost_targets else 0.0
+
+        combined = max(raw_score, pk_score) + skel_bonus + first_char_bonus + ctx_bonus
+        if max(raw_score, pk_score) >= 74 or (skel_bonus > 0 and max(raw_score, pk_score) >= 65):
+            scored.append((combined, target))
+
+    if not scored:
+        return None
+
+    scored.sort(key=lambda item: item[0], reverse=True)
+    best_score, best_target = scored[0]
+    if best_score < 80.0:
+        return None
+
+    # Ambiguity check: if a second distinct-root target is nearly tied, do not guess
+    if len(scored) > 1:
+        second_score, second_target = scored[1]
+        if best_target.rstrip("s") != second_target.rstrip("s") and (best_score - second_score) < 3.0:
+            return None
+
+    return best_target
+
+
+def normalize_typos_and_informal_tokens(
+    text: str,
+    current_question_feature: Optional[str] = None,
+) -> str:
+    """
+    Produce a context-aware, typo-normalized shadow copy of the text using
+    phonetic similarity, consonant-skeleton alignment, and RapidFuzz scoring.
+    Does NOT mutate the original user text string or alter negation meaning.
     """
     if not text:
         return text
-    words = text.split()
-    normalized = []
-    for w in words:
-        clean_w = w.lower().strip(".,!?;:()\"'")
+
+    raw_tokens = text.split()
+    cleaned_all = {tok.lower().strip(".,!?;:()\"'") for tok in raw_tokens}
+    normalized: List[str] = []
+
+    for idx, w in enumerate(raw_tokens):
+        m_wrap = re.match(r"^([^\w]*)(.*?)([^\w]*)$", w)
+        lead_p, core, trail_p = (m_wrap.group(1), m_wrap.group(2), m_wrap.group(3)) if m_wrap else ("", w, "")
+        clean_w = core.lower()
         if not clean_w:
             normalized.append(w)
             continue
-        # Direct typo lookup
-        if clean_w in _COMMON_TYPO_MAP:
-            normalized.append(_COMMON_TYPO_MAP[clean_w])
+
+        # Context-guarded single/short informal tokens
+        prev_clean = raw_tokens[idx - 1].lower().strip(".,!?;:()\"'") if idx > 0 else ""
+        next_clean = raw_tokens[idx + 1].lower().strip(".,!?;:()\"'") if idx + 1 < len(raw_tokens) else ""
+        if clean_w == "r" and (prev_clean in ("brakes", "braks", "tires", "tyres", "tyers", "batteries") or next_clean in ("good", "gud", "worn", "weak", "wek", "fine", "new")):
+            normalized.append(f"{lead_p}are{trail_p}")
             continue
-        # If it's already a recognized target or short word, keep it unchanged
-        if clean_w in _CANONICAL_DOMAIN_TARGETS or len(clean_w) < 4:
+        if clean_w in ("yr", "yrs") and (prev_clean.isdigit() or prev_clean in _NUMBER_WORDS):
+            rep = "year" if clean_w == "yr" else "years"
+            normalized.append(f"{lead_p}{rep}{trail_p}")
+            continue
+        if clean_w == "god" and (prev_clean in ("is", "are", "seems", "looks", "feels") or current_question_feature in ("Brake_Condition", "Battery_Status", "Tire_Condition", "Maintenance_History")):
+            normalized.append(f"{lead_p}good{trail_p}")
+            continue
+
+        # Direct typo/contraction lookup
+        if clean_w in _COMMON_TYPO_MAP:
+            normalized.append(f"{lead_p}{_COMMON_TYPO_MAP[clean_w]}{trail_p}")
+            continue
+
+        # Preserve known canonical targets, protected English/negation words, and short tokens
+        if clean_w in _CANONICAL_DOMAIN_TARGETS or clean_w in _PROTECTED_WORDS or len(clean_w) < 4:
             normalized.append(w)
             continue
-        # Fuzzy match against known domain targets with a strict threshold (score >= 84)
-        match = process.extractOne(clean_w, _CANONICAL_DOMAIN_TARGETS, scorer=fuzz.ratio, score_cutoff=84)
-        if match:
-            normalized.append(match[0])
+
+        # British tyre/tyres typo check ("tyers" -> "tires") before general fuzzy
+        if clean_w in ("tyer", "tyers", "tyrs", "tirs"):
+            normalized.append(f"{lead_p}{'tire' if clean_w == 'tyer' else 'tires'}{trail_p}")
             continue
+
+        matched = _match_domain_typo(clean_w, cleaned_all, current_question_feature=current_question_feature)
+        if matched:
+            normalized.append(f"{lead_p}{matched}{trail_p}")
+            continue
+
         normalized.append(w)
     return " ".join(normalized)
 
@@ -760,6 +900,68 @@ _NEGATION_INVERSIONS: Dict[str, Dict[str, str]] = {
     },
 }
 
+_CLAUSE_SPLIT_PATTERN = re.compile(r"\s*(?:,|;|\.|(?:\b(?:and|but|while|however|although|except)\b))\s*", re.IGNORECASE)
+
+_ALL_COMPONENT_GROUPS: Dict[str, Tuple[str, ...]] = {
+    "Brake_Condition": ("brake", "brakes", "brke", "breaks", "break", "pads", "rotors", "calipers"),
+    "Battery_Status": ("battery", "batteru", "batery", "battry", "batry", "batteries"),
+    "Tire_Condition": ("tire", "tires", "tyre", "tyres", "tread", "treads"),
+    "Maintenance_History": ("maintenance", "maintainance", "maintenence", "maintanence", "service history", "servicing", "serviced"),
+    "Engine": ("engine", "motor"),
+    "Steering": ("steering", "alignment"),
+    "Exhaust": ("exhaust", "tailpipe", "muffler"),
+}
+
+
+def _extract_component_clauses(
+    lower: str,
+    component_name: str,
+    component_aliases: Tuple[str, ...],
+    default_subject: Optional[str] = None,
+) -> str:
+    """
+    Scope a multi-clause message to the clause(s) belonging to the target component.
+    Prevents conditions from another component's clause (e.g. 'battery is good, brakes are worn out')
+    from leaking across clauses and causing false contradictions, while preserving consecutive
+    clauses with the same or inherited subject (e.g. 'brakes are good and not worn out').
+    """
+    clauses = [c.strip() for c in _CLAUSE_SPLIT_PATTERN.split(lower) if c and c.strip()]
+    if len(clauses) <= 1:
+        return lower
+
+    selected: List[str] = []
+    current_subject: Optional[str] = default_subject
+
+    for clause in clauses:
+        matched_groups: List[str] = []
+        for grp, kws in _ALL_COMPONENT_GROUPS.items():
+            if any(re.search(rf"\b{re.escape(k)}\b", clause) for k in kws):
+                matched_groups.append(grp)
+        # Also detect non-component subjects (e.g. "car is 5 years old", "vehicle age")
+        has_other_subject = bool(
+            re.search(r"\b(?:car|vehicle|age|mileage|odometer|odo|insurance|accident|accidents|warranty|fuel|transmission|owner|model)\b", clause)
+        )
+
+        if matched_groups:
+            if component_name in matched_groups:
+                current_subject = component_name
+                selected.append(clause)
+            else:
+                current_subject = matched_groups[0]
+        elif has_other_subject:
+            if default_subject == component_name and not selected and not any(
+                re.search(rf"\b{re.escape(k)}\b", clause) for grp, kws in _ALL_COMPONENT_GROUPS.items() if grp != component_name for k in kws
+            ):
+                selected.append(clause)
+            else:
+                current_subject = "OTHER"
+        else:
+            # Subjectless continuation clause (e.g. "and not worn out"): inherits previous subject
+            if current_subject == component_name:
+                selected.append(clause)
+
+    return " , ".join(selected) if selected else ""
+
 
 def evaluate_component_condition(
     text: str,
@@ -767,31 +969,45 @@ def evaluate_component_condition(
     component_aliases: Tuple[str, ...],
     allowed_values: List[str],
     synonyms: Dict[str, str],
+    use_clause_scoping: bool = True,
+    default_subject: Optional[str] = None,
 ) -> Tuple[Optional[str], Optional[Dict[str, Any]], List[str], bool]:
     """
-    Evaluate condition assertions for a component with full negation awareness.
+    Evaluate condition assertions for a component with clause scoping and full negation awareness.
     Returns:
       (confirmed_value, contradiction_dict, observations, is_negated_only)
     """
     from typing import Set
     lower = text.lower()
+    scoped_lower = (
+        _extract_component_clauses(lower, component_name, component_aliases, default_subject=default_subject)
+        if use_clause_scoping
+        else lower
+    )
+    if not scoped_lower:
+        return None, None, [], False
 
-    # Tokenize words for negation tracking
-    words = re.findall(r"\b[\w'-]+\b", lower)
-
-    # Map each synonym or allowed value
+    # Map each synonym or allowed value, tracking matched character spans so longer
+    # phrases (e.g. 'no issues', 'not good', 'worn out') prevent double-matching shorter tokens.
     affirmed_conditions: Set[str] = set()
     negated_conditions: Set[str] = set()
+    matched_spans: List[Tuple[int, int]] = []
 
     all_keys = sorted(list(synonyms.keys()) + [a.lower() for a in allowed_values], key=len, reverse=True)
+    sub_clause_split = re.compile(r"[,;.]|\b(?:but|and|however|although|though)\b")
 
     for key in all_keys:
-        for match in re.finditer(rf"\b{re.escape(key)}\b", lower):
-            start_pos = match.start()
-            prefix_text = lower[:start_pos]
-            prefix_tokens = re.findall(r"\b[\w'-]+\b", prefix_text)
-            window = prefix_tokens[-4:] if len(prefix_tokens) >= 4 else prefix_tokens
-            is_negated = any(tok in _NEGATION_WORDS for tok in window)
+        for match in re.finditer(rf"\b{re.escape(key)}\b", scoped_lower):
+            start_pos, end_pos = match.start(), match.end()
+            if any(not (end_pos <= s or start_pos >= e) for s, e in matched_spans):
+                continue
+
+            # Inspect negation strictly within the current sub-clause before the matched key
+            prefix_text = scoped_lower[:start_pos]
+            sub_parts = sub_clause_split.split(prefix_text)
+            local_prefix = sub_parts[-1] if sub_parts else prefix_text
+            prefix_tokens = re.findall(r"\b[\w'-]+\b", local_prefix)
+            is_negated = any(tok in _NEGATION_WORDS for tok in prefix_tokens)
 
             canonical_val = synonyms.get(key, None)
             if not canonical_val:
@@ -802,6 +1018,7 @@ def evaluate_component_condition(
             if not canonical_val:
                 continue
 
+            matched_spans.append((start_pos, end_pos))
             if is_negated:
                 negated_conditions.add(canonical_val)
             else:
@@ -815,7 +1032,6 @@ def evaluate_component_condition(
     # 1. Multiple affirmed conditions: check for conflict
     if len(affirmed_conditions) > 1:
         healthy = {"Good", "New"}
-        degraded = {"Worn Out", "Poor", "Weak", "Average"}
         has_healthy = bool(affirmed_conditions & healthy)
         has_degraded = bool(affirmed_conditions & {"Worn Out", "Poor", "Weak"})
         if has_healthy and has_degraded:
@@ -955,43 +1171,70 @@ _FEATURE_NAME_ALIASES: Dict[str, str] = {
 _CATEGORICAL_SYNONYMS: Dict[str, Dict[str, str]] = {
     "Maintenance_History": {
         "good": "Good", "gud": "Good", "great": "Good", "well maintained": "Good", "excellent": "Good",
+        "well kept": "Good", "well-kept": "Good", "properly maintained": "Good", "regularly serviced": "Good",
+        "serviced regularly": "Good", "regularly": "Good", "always serviced": "Good",
+        "never missed scheduled servicing": "Good", "never missed servicing": "Good", "never missed a service": "Good",
+        "on schedule": "Good", "up to date": "Good", "dealer maintained": "Good", "full service history": "Good",
         "regular": "Good", "fine": "Good", "fine only": "Good", "it's fine only": "Good", "its fine only": "Good",
         "all good": "Good", "everything good": "Good", "everything fine": "Good", "everything is fine": "Good",
-        "everything is good": "Good", "properly": "Good", "up to date": "Good", "dealer maintained": "Good",
-        "full service history": "Good",
+        "everything is good": "Good", "properly": "Good", "no issues": "Good", "no problems": "Good",
         "average": "Average", "avrage": "Average", "avg": "Average", "moderate": "Average", "ok": "Average",
         "okay": "Average", "fair": "Average", "normal": "Average", "decent": "Average", "medium": "Average",
         "poor": "Poor", "bad": "Poor", "neglected": "Poor", "terrible": "Poor", "rough": "Poor", "irregular": "Poor",
+        "irregularly": "Poor", "rarely serviced": "Poor", "never maintained": "Poor",
     },
     "Brake_Condition": {
         "new": "New", "brand new": "New", "brand new brakes": "New", "newly fitted pads": "New",
         "good": "Good", "gud": "Good", "fine": "Good", "fine only": "Good", "it's fine only": "Good", "its fine only": "Good",
-        "ok": "Good", "okay": "Good", "decent": "Good", "no issues": "Good", "properly": "Good",
-        "working": "Good", "working properly": "Good", "works properly": "Good", "work properly": "Good",
-        "working well": "Good", "works well": "Good", "working fine": "Good", "works fine": "Good",
-        "functioning properly": "Good", "functions properly": "Good",
+        "perfectly fine": "Good", "totally fine": "Good", "completely fine": "Good", "completely okay": "Good",
+        "completely ok": "Good", "all good": "Good", "in good condition": "Good", "good condition": "Good",
+        "in good shape": "Good", "good shape": "Good", "ok": "Good", "okay": "Good", "decent": "Good",
+        "no issue": "Good", "no issues": "Good", "no problem": "Good", "no problems": "Good",
+        "zero issues": "Good", "zero problems": "Good", "nothing wrong": "Good", "nothing is wrong": "Good",
+        "no trouble": "Good", "problem free": "Good", "issue free": "Good", "trouble free": "Good",
+        "properly": "Good", "working": "Good", "working properly": "Good", "works properly": "Good",
+        "work properly": "Good", "working well": "Good", "works well": "Good", "working fine": "Good",
+        "works fine": "Good", "working normally": "Good", "works normally": "Good",
+        "functioning properly": "Good", "functions properly": "Good", "functioning normally": "Good",
+        "functions normally": "Good", "runs normally": "Good", "operating normally": "Good",
         "great": "Good", "responsive": "Good", "healthy": "Good",
         "worn out": "Worn Out", "worn": "Worn Out", "wornout": "Worn Out", "badly worn": "Worn Out",
-        "metal on metal": "Worn Out", "bald pads": "Worn Out",
+        "metal on metal": "Worn Out", "bald pads": "Worn Out", "poor": "Worn Out", "bad": "Worn Out",
     },
     "Battery_Status": {
         "new": "New", "brand new": "New", "brand new battery": "New", "fresh battery": "New",
         "good": "Good", "gud": "Good", "fine": "Good", "fine only": "Good", "it's fine only": "Good", "its fine only": "Good",
-        "ok": "Good", "okay": "Good", "healthy": "Good", "no issues": "Good", "properly": "Good",
+        "perfectly fine": "Good", "totally fine": "Good", "completely fine": "Good", "completely okay": "Good",
+        "completely ok": "Good", "all good": "Good", "in good condition": "Good", "good condition": "Good",
+        "in good shape": "Good", "good shape": "Good", "doing fine": "Good", "doing good": "Good",
+        "ok": "Good", "okay": "Good", "healthy": "Good", "no issue": "Good", "no issues": "Good",
+        "no problem": "Good", "no problems": "Good", "zero issues": "Good", "zero problems": "Good",
+        "nothing wrong": "Good", "nothing is wrong": "Good", "no trouble": "Good",
+        "problem free": "Good", "issue free": "Good", "trouble free": "Good", "properly": "Good",
         "working": "Good", "working properly": "Good", "works properly": "Good", "work properly": "Good",
         "working well": "Good", "works well": "Good", "working fine": "Good", "works fine": "Good",
-        "strong": "Good", "great": "Good", "holds charge": "Good",
-        "weak": "Weak", "wek": "Weak", "failing health": "Weak", "degraded": "Weak", "low capacity": "Weak",
+        "working normally": "Good", "works normally": "Good", "functioning properly": "Good",
+        "functions properly": "Good", "functioning normally": "Good", "functions normally": "Good",
+        "operating normally": "Good", "strong": "Good", "great": "Good", "holds charge": "Good",
+        "weak": "Weak", "wek": "Weak", "weaker": "Weak", "getting weaker": "Weak", "getting weak": "Weak",
+        "weakening": "Weak", "failing health": "Weak", "degraded": "Weak", "low capacity": "Weak",
+        "poor": "Weak", "bad": "Weak",
     },
     "Tire_Condition": {
         "new": "New", "brand new": "New", "brand new tires": "New", "new rubber": "New",
         "good": "Good", "gud": "Good", "fine": "Good", "fine only": "Good", "it's fine only": "Good", "its fine only": "Good",
-        "ok": "Good", "okay": "Good", "decent": "Good", "no issues": "Good", "properly": "Good",
-        "working": "Good", "working properly": "Good", "works properly": "Good", "work properly": "Good",
-        "working well": "Good", "works well": "Good", "working fine": "Good", "works fine": "Good",
-        "great": "Good", "plenty of tread": "Good",
+        "perfectly fine": "Good", "totally fine": "Good", "completely fine": "Good", "completely okay": "Good",
+        "completely ok": "Good", "all good": "Good", "in good condition": "Good", "good condition": "Good",
+        "in good shape": "Good", "good shape": "Good", "ok": "Good", "okay": "Good", "decent": "Good",
+        "no issue": "Good", "no issues": "Good", "no problem": "Good", "no problems": "Good",
+        "zero issues": "Good", "zero problems": "Good", "nothing wrong": "Good", "nothing is wrong": "Good",
+        "no trouble": "Good", "problem free": "Good", "issue free": "Good", "trouble free": "Good",
+        "properly": "Good", "working": "Good", "working properly": "Good", "works properly": "Good",
+        "work properly": "Good", "working well": "Good", "works well": "Good", "working fine": "Good",
+        "works fine": "Good", "working normally": "Good", "works normally": "Good",
+        "functioning normally": "Good", "great": "Good", "plenty of tread": "Good", "healthy": "Good",
         "worn out": "Worn Out", "worn": "Worn Out", "wornout": "Worn Out", "bald": "Worn Out",
-        "smooth": "Worn Out", "tread depth low": "Worn Out", "cords showing": "Worn Out",
+        "smooth": "Worn Out", "tread depth low": "Worn Out", "cords showing": "Worn Out", "poor": "Worn Out", "bad": "Worn Out",
     },
     "Fuel_Type": {
         "petrol": "Petrol", "gasoline": "Petrol", "unleaded": "Petrol",
@@ -1107,23 +1350,33 @@ def fuzzy_match_categorical(canonical_name: str, raw_value: Any) -> Optional[str
         if allowed.lower() == val_str:
             return allowed
 
-    # 2. Synonyms and common typo dictionary match
+    # 2. Synonyms and common typo dictionary match (word-boundary safe)
     synonyms = _CATEGORICAL_SYNONYMS.get(canonical_name, {})
     if val_str in synonyms:
         return synonyms[val_str]
 
-    for syn, canonical_val in synonyms.items():
-        if syn in val_str or val_str in syn:
+    for syn, canonical_val in sorted(synonyms.items(), key=lambda kv: len(kv[0]), reverse=True):
+        if re.search(rf"\b{re.escape(syn)}\b", val_str):
+            # Guard against negated phrases like "not good" matching "good"
+            prefix_tokens = re.findall(r"\b[\w'-]+\b", val_str[:re.search(rf"\b{re.escape(syn)}\b", val_str).start()])
+            if any(tok in _NEGATION_WORDS for tok in prefix_tokens):
+                continue
             return canonical_val
 
-    # 3. Substring match against allowed values
+    # 3. Word-boundary match against allowed values
     for allowed in allowed_values:
-        if allowed.lower() in val_str or val_str in allowed.lower():
+        if re.search(rf"\b{re.escape(allowed.lower())}\b", val_str):
+            prefix_tokens = re.findall(r"\b[\w'-]+\b", val_str[:re.search(rf"\b{re.escape(allowed.lower())}\b", val_str).start()])
+            if any(tok in _NEGATION_WORDS for tok in prefix_tokens):
+                continue
             return allowed
 
-    # 4. Fuzzy string matching against allowed values + synonyms
+    # 4. Fuzzy string matching against allowed values + synonyms (cutoff=0.78 rejects unrelated words like 'broken')
+    val_tokens = re.findall(r"\b[\w'-]+\b", val_str)
+    if any(tok in _NEGATION_WORDS for tok in val_tokens):
+        return None
     all_keys = list(synonyms.keys()) + [a.lower() for a in allowed_values]
-    matches = difflib.get_close_matches(val_str, all_keys, n=1, cutoff=0.65)
+    matches = difflib.get_close_matches(val_str, all_keys, n=1, cutoff=0.78)
     if matches:
         matched_key = matches[0]
         if matched_key in synonyms:
@@ -1198,7 +1451,7 @@ def extract_explicit_facts(
     and isolates symptoms / replacement history from confirmed categorical state.
     """
     text = (user_message or "").strip()
-    norm_text = normalize_typos_and_informal_tokens(text)
+    norm_text = normalize_typos_and_informal_tokens(text, current_question_feature=current_question_feature)
     lower = norm_text.lower()
     result: Dict[str, Any] = {
         "extracted_features": [],
@@ -1319,10 +1572,16 @@ def extract_explicit_facts(
     elif antecedent:
         result["resolved_antecedent"] = antecedent
 
-    # Dynamic temporal candidate extraction
+    # Dynamic temporal candidate extraction (guard against negated service recency like "haven't done service recently")
+    is_negated_service_timing = bool(
+        re.search(
+            r"\b(?:haven't|havent|hasn't|hasnt|didn't|didnt|not|never|no)\s+(?:done|had|got|been|any|recent)?\s*(?:[\w']+\s+){0,2}(?:service|serviced|servicing|maintenance)\b",
+            lower,
+        )
+    )
     ref_dt = reference_date or datetime.now()
     temporal_cand = parse_temporal_expressions_and_intervals(norm_text, reference_date=ref_dt)
-    if temporal_cand:
+    if temporal_cand and not is_negated_service_timing:
         result["temporal_candidates"]["temporal_expression"] = temporal_cand
         is_service_context = (
             current_question_feature in ("Maintenance_History", "Last_Service_Date", "Service_History")
@@ -1337,6 +1596,10 @@ def extract_explicit_facts(
             obs_msg = f"Vehicle service timing reported as approximately {temporal_cand['raw']} (candidate date ~{temporal_cand.get('approximate_date', 'unknown')})."
             if obs_msg not in result["raw_observations"]:
                 result["raw_observations"].append(obs_msg)
+    elif is_negated_service_timing:
+        obs_neg_svc = f"Negative service-recency statement noted (no date inferred): {text}"
+        if obs_neg_svc not in result["raw_observations"]:
+            result["raw_observations"].append(obs_neg_svc)
 
     def add(name: str, value: Any) -> None:
         is_valid_f, canon_f = validate_feature_name(name)
@@ -1384,7 +1647,7 @@ def extract_explicit_facts(
                 )
                 if not has_other_unit:
                     if curr_canonical == "Fuel_Efficiency":
-                        eff_parsed = parse_fuel_efficiency_with_unit(text)
+                        eff_parsed = parse_fuel_efficiency_with_unit(norm_text)
                         if eff_parsed:
                             if eff_parsed["is_generic_mpg"]:
                                 amb = {
@@ -1409,7 +1672,7 @@ def extract_explicit_facts(
                     elif curr_canonical in ("Mileage", "Odometer_Reading"):
                         unit_m = re.search(r"\b(miles|mile|km|kms|kilometres|kilometers)\b", lower)
                         if unit_m:
-                            parsed_dist = parse_numerical_value(text)
+                            parsed_dist = parse_numerical_value(norm_text)
                             if parsed_dist is not None:
                                 add(curr_canonical, parsed_dist)
                                 result["unverified_unit_features"][curr_canonical] = {
@@ -1421,11 +1684,11 @@ def extract_explicit_facts(
                                     f"User reported {curr_canonical}: {parsed_dist} {unit_m.group(1)}."
                                 )
                         else:
-                            parsed_num = parse_numerical_value(text)
+                            parsed_num = parse_numerical_value(norm_text)
                             if parsed_num is not None:
                                 add(curr_canonical, parsed_num)
                     elif curr_canonical == "Engine_Size":
-                        eng_val = convert_engine_size(text)
+                        eng_val = convert_engine_size(norm_text)
                         if eng_val is not None:
                             add(curr_canonical, eng_val)
                     elif curr_canonical == "Vehicle_Age":
@@ -1437,11 +1700,11 @@ def extract_explicit_facts(
                                 add("Vehicle_Age", current_year - cal_year)
                         else:
                             if not any(r in lower for r in ("replaced", "changed", "fitted", "serviced", "installed", "got new")) and not any(c in lower for c in ("battery", "brake", "brakes", "tire", "tires", "tyre", "tyres", "pads")):
-                                parsed_num = parse_numerical_value(text)
+                                parsed_num = parse_numerical_value(norm_text)
                                 if parsed_num is not None:
                                     add(curr_canonical, parsed_num)
                     else:
-                        parsed_num = parse_numerical_value(text)
+                        parsed_num = parse_numerical_value(norm_text)
                         if parsed_num is not None:
                             add(curr_canonical, parsed_num)
 
@@ -1451,12 +1714,18 @@ def extract_explicit_facts(
                 is_symptom = False
                 if curr_canonical == "Brake_Condition" and any(w in lower for w in ("squeak", "squeal", "grind", "soft", "spongy", "vibrat")):
                     is_symptom = True
+                    result["symptoms"]["brakes"] = text
                     result["raw_observations"].append(f"Brake symptom observed: {text}")
-                elif curr_canonical == "Battery_Status" and any(w in lower for w in ("die", "dying", "dead", "crank", "jump")):
+                elif curr_canonical == "Battery_Status" and (
+                    any(w in lower for w in ("die", "dying", "dead", "crank", "jump", "draining", "discharge"))
+                    or any(p in lower for p in ("not holding charge", "doesn't hold charge", "doesnt hold charge", "does not hold charge", "won't hold charge", "wont hold charge", "loses charge", "losing charge", "charge drops"))
+                ):
                     is_symptom = True
+                    result["symptoms"]["battery"] = text
                     result["raw_observations"].append(f"Battery symptom observed: {text}")
                 elif curr_canonical == "Tire_Condition" and any(w in lower for w in ("pressure", "puncture", "flat", "leak")):
                     is_symptom = True
+                    result["symptoms"]["tires"] = text
                     result["raw_observations"].append(f"Tire symptom observed: {text}")
 
                 # Do not map past replacement to "New" condition
@@ -1466,13 +1735,14 @@ def extract_explicit_facts(
 
                 if not is_symptom:
                     conf_val, contra, obs_list, is_neg = evaluate_component_condition(
-                        text, curr_canonical, (curr_canonical.lower().replace("_", " "),),
-                        CATEGORICAL_VALUES.get(curr_canonical, []), _CATEGORICAL_SYNONYMS.get(curr_canonical, {})
+                        norm_text, curr_canonical, (curr_canonical.lower().replace("_", " "),),
+                        CATEGORICAL_VALUES.get(curr_canonical, []), _CATEGORICAL_SYNONYMS.get(curr_canonical, {}),
+                        default_subject=curr_canonical,
                     )
                     if conf_val:
                         add(curr_canonical, conf_val)
-                    elif curr_canonical == "Maintenance_History":
-                        timing_val = parse_relative_service_timing(text)
+                    elif curr_canonical == "Maintenance_History" and not is_negated_service_timing:
+                        timing_val = parse_relative_service_timing(norm_text)
                         if timing_val:
                             result["service_recency"] = timing_val
                             obs_msg = f"Vehicle service timing reported as approximately {timing_val}."
@@ -1495,8 +1765,8 @@ def extract_explicit_facts(
                     add("Service_History", 0)
                     result["unavailable_features"].append("Last_Service_Date")
                     result["raw_observations"].append("Vehicle has never been serviced; Last_Service_Date is unavailable and Service_History set to 0.")
-                else:
-                    date_val = normalise_date_value(text)
+                elif not is_negated_service_timing:
+                    date_val = normalise_date_value(norm_text)
                     if date_val:
                         add(curr_canonical, date_val)
                     elif temporal_cand and temporal_cand.get("approximate_date"):
@@ -1552,7 +1822,7 @@ def extract_explicit_facts(
             if temporal_cand:
                 result["entity_observations"][f"{comp_key}_replacement_timing"] = temporal_cand["raw"]
 
-    # Age: "2 years", "5 years old", "age is 2 years", "age 2", "vehicle is 5 years old", "bought in 2021"
+    # Age: "2 years", "5 years old", "five-year-old car", "age is 2 years", "bought in 2021"
     current_year = datetime.now().year
     cal_year_match = re.search(r"\b(?:bought|purchased|got)\s+(?:(?:the\s+)?(?:car|bike|vehicle|truck|suv|van|it)\s+)?(?:in\s+)?(19\d\d|20\d\d)\b|\b(19\d\d|20\d\d)\s+model\b", lower)
     if cal_year_match:
@@ -1562,7 +1832,7 @@ def extract_explicit_facts(
     else:
         # Clause explicitly attributing age to the vehicle
         veh_age_match = re.search(
-            r"\b(?:(?:my\s+)?(?:car|vehicle|bike|automobile|truck|suv|van|it)\s+is\s+|age\s*(?:is|=|:)\s*|vehicle\s+age\s*(?:is|=|:)\s*|car\s+age\s*(?:is|=|:)\s*)(\d+(?:\.\d+)?|\b(?:" + "|".join(_NUMBER_WORDS) + r")\b)\s*(?:years?|yrs?)(?:\s+old)?\b|"
+            r"\b(?:(?:my\s+)?(?:car|vehicle|bike|automobile|truck|suv|van|it)\s+is\s+|age\s*(?:is|=|:)\s*|vehicle\s+age\s*(?:is|=|:)\s*|car\s+age\s*(?:is|=|:)\s*)(\d+(?:\.\d+)?|\b(?:" + "|".join(_NUMBER_WORDS) + r")\b)[-\s]+(?:years?|yrs?)(?:[-\s]+old)?\b|"
             r"\bage\s*(?:is|=|:)\s*(\d+(?:\.\d+)?|\b(?:" + "|".join(_NUMBER_WORDS) + r")\b)\b",
             lower
         )
@@ -1572,9 +1842,9 @@ def extract_explicit_facts(
             if parsed_age is not None:
                 add("Vehicle_Age", parsed_age)
         else:
-            # Standalone "... years old" pattern (e.g. "5 years old")
+            # Standalone "... years old" or hyphenated "five-year-old car" pattern
             comp_prefix = re.search(
-                r"\b(?:battery|brake|brakes|tire|tires|tyre|tyres|pads)\s+(?:is|are|was|were)?\s*(?:about\s+|around\s+|almost\s+|nearly\s+|roughly\s+)?(\d+(?:\.\d+)?|\b(?:" + "|".join(_NUMBER_WORDS) + r")\b)\s*(?:years?|yrs?)(?:\s+old)?\b",
+                r"\b(?:battery|brake|brakes|tire|tires|tyre|tyres|pads)\s+(?:is|are|was|were)?\s*(?:about\s+|around\s+|almost\s+|nearly\s+|roughly\s+)?(\d+(?:\.\d+)?|\b(?:" + "|".join(_NUMBER_WORDS) + r")\b)[-\s]+(?:years?|yrs?)(?:[-\s]+old)?\b",
                 lower
             )
             if comp_prefix:
@@ -1582,7 +1852,7 @@ def extract_explicit_facts(
                 if obs_age not in result["raw_observations"]:
                     result["raw_observations"].append(obs_age)
             else:
-                old_match = re.search(r"\b(\d+(?:\.\d+)?|\b(?:" + "|".join(_NUMBER_WORDS) + r")\b)\s*(?:years?|yrs?)\s+old\b", lower)
+                old_match = re.search(r"\b(\d+(?:\.\d+)?|\b(?:" + "|".join(_NUMBER_WORDS) + r")\b)[-\s]+(?:years?|yrs?)[-\s]+old\b", lower)
                 if old_match:
                     parsed_age = parse_numerical_value(old_match.group(1))
                     if parsed_age is not None:
@@ -1595,15 +1865,29 @@ def extract_explicit_facts(
         result["raw_observations"].append(f"General vehicle condition reported as fine except for {exc_comp}.")
         add("Reported_Issues", 1)
 
-    # Reported issues: "3 problems", "3 reported issues", "3 issues", "a couple of problems", "no problems"
-    issue_match = re.search(r"\b(\d+(?:\.\d+)?|\b(?:" + "|".join(_NUMBER_WORDS) + r")\b)\s*(?:reported\s+)?(?:issues?|problems?|faults?)\b|\b(?:reported\s+)?(?:issues?|problems?)\s*(?:is|are|=|:)\s*(\d+(?:\.\d+)?|\b(?:" + "|".join(_NUMBER_WORDS) + r")\b)\b", lower)
+    # Reported issues: "3 problems", "3 reported issues", "three things need attention", "no problems"
+    # Exclude component-scoped "no problem/issue" (e.g. "battery has no problem", "no issues with the brakes")
+    # from falsely setting vehicle-wide Reported_Issues = 0.
+    is_component_scoped_turn = bool(
+        re.search(r"\b(?:battery|batteru|batery|brake|brakes|pads|tire|tires|tyre|tyres|engine|motor|steering|exhaust|transmission)\b", lower)
+        or current_question_feature in ("Battery_Status", "Brake_Condition", "Tire_Condition", "Maintenance_History")
+    )
+    issue_match = re.search(
+        r"\b(\d+(?:\.\d+)?|\b(?:" + "|".join(_NUMBER_WORDS) + r")\b)\s*(?:reported\s+)?(?:issues?|problems?|faults?|things?\s+(?:need|needing)\s+attention|things?\s+wrong)\b|"
+        r"\b(?:reported\s+)?(?:issues?|problems?)\s*(?:is|are|=|:)\s*(\d+(?:\.\d+)?|\b(?:" + "|".join(_NUMBER_WORDS) + r")\b)\b",
+        lower
+    )
     if issue_match:
         val = next(g for g in issue_match.groups() if g is not None)
         parsed_issue = parse_numerical_value(val)
         if parsed_issue is not None:
-            add("Reported_Issues", parsed_issue)
-    elif any(p in lower for p in ("no issues", "no problems", "zero issues", "zero problems", "no complaints", "zero complaints", "everything is fine", "everything is good", "everything fine", "everything good", "everything is ok", "all is good", "all is fine")) and not m_except:
-        add("Reported_Issues", 0)
+            if parsed_issue == 0 and is_component_scoped_turn and "reported" not in lower:
+                pass
+            else:
+                add("Reported_Issues", parsed_issue)
+    elif any(p in lower for p in ("no issues", "no problems", "no problem", "no issue", "zero issues", "zero problems", "no complaints", "zero complaints", "everything is fine", "everything is good", "everything fine", "everything good", "everything is ok", "all is good", "all is fine")) and not m_except:
+        if not is_component_scoped_turn or "reported" in lower:
+            add("Reported_Issues", 0)
 
     # Service history: "4 services", "serviced 3 times", "4 past services", "3 service visits", "never serviced"
     if "never serviced" in lower or "no services" in lower or "zero services" in lower:
@@ -1623,9 +1907,9 @@ def extract_explicit_facts(
             if parsed_svc is not None:
                 add("Service_History", parsed_svc)
 
-    # Accident history: "0 accidents", "no accidents", "never had an accident", "2 accidents"
+    # Accident history: "0 accidents", "no accidents", "never had an accident", "had 1 minor accident"
     accident_match = re.search(
-        r"\b(\d+(?:\.\d+)?|\b(?:" + "|".join(_NUMBER_WORDS) + r")\b)\s*(?:past\s+)?(?:accidents?|crashes?)\b|"
+        r"\b(\d+(?:\.\d+)?|\b(?:" + "|".join(_NUMBER_WORDS) + r")\b)\s*(?:past\s+|minor\s+|major\s+|small\s+|serious\s+)?(?:accidents?|crashes?)\b|"
         r"\bno\s+accidents?\b|\bnever\s+(?:had\s+an\s+|been\s+in\s+an\s+)?accidents?\b|"
         r"\baccident\s*history\s*(?:is|=|:)?\s*(\d+(?:\.\d+)?|\b(?:" + "|".join(_NUMBER_WORDS) + r")\b)\b|"
         r"\b(?:crashed|had\s+a\s+crash)\s+(\d+|\b(?:" + "|".join(_NUMBER_WORDS) + r")\b)(?:\s+times?)?\b|"
@@ -1672,7 +1956,10 @@ def extract_explicit_facts(
             add("Fuel_Efficiency", eff_parsed["value"])
 
     # Mileage & Odometer (Cumulative Distance Only)
-    mileage_unit_match = re.search(r"\b(?:mileage\s*(?:is|=|:)?\s*|(?:has\s+run|has\s+covered|has\s+done|has\s+clocked|driven|run|covered|done|clocked|travelled|traveled)\s+(?:about\s+|around\s+)?)([\d,]+(?:\.\d+)?\s*(?:k|thousand|lakh|lac|m|million)?)\s*(miles|mile|km|kms|kilometres|kilometers)\b", lower)
+    mileage_unit_match = re.search(
+        r"\b(?:mileage\s*(?:is|=|:)?\s*|(?:has\s+run|has\s+covered|has\s+done|has\s+clocked|has|driven|run|covered|done|clocked|travelled|traveled)\s+(?:about\s+|around\s+)?)([\d,]+(?:\.\d+)?\s*(?:k|thousand|lakh|lac|m|million)?)\s*(miles|mile|km|kms|kilometres|kilometers)\b",
+        lower,
+    )
     if mileage_unit_match and not has_eff_mention:
         parsed_dist = parse_numerical_value(mileage_unit_match.group(1))
         stated_unit = mileage_unit_match.group(2)
@@ -1720,10 +2007,15 @@ def extract_explicit_facts(
         if eng_val is not None:
             add("Engine_Size", eng_val)
 
-    # Insurance premium: "insurance is $15,000", "paying 18k premium", "insurance cost 22000"
-    insurance_match = re.search(r"\b(?:insurance(?:\s+premium)?|premium)\s*(?:is|=|:)?\s*[$€£₹]?\s*([\d,]+(?:\.\d+)?\s*(?:k|thousand|lakh|lac|m|million)?)\b", lower)
+    # Insurance premium: "insurance is $15,000", "paying 18k insurance premium", "insurance cost 22000"
+    insurance_match = re.search(
+        r"\b(?:insurance(?:\s+premium)?|premium)\s*(?:is|=|:|cost)?\s*[$€£₹]?\s*([\d,]+(?:\.\d+)?\s*(?:k|thousand|lakh|lac|m|million)?)\b|"
+        r"[$€£₹]?\s*\b([\d,]+(?:\.\d+)?\s*(?:k|thousand|lakh|lac|m|million)?)\s*(?:for\s+)?(?:insurance(?:\s+premium)?|premium)\b",
+        lower,
+    )
     if insurance_match:
-        ins_val = parse_numerical_value(insurance_match.group(1))
+        ins_raw = next((g for g in insurance_match.groups() if g is not None), None)
+        ins_val = parse_numerical_value(ins_raw)
         if ins_val is not None:
             add("Insurance_Premium", ins_val)
 
@@ -1739,7 +2031,7 @@ def extract_explicit_facts(
     trans_match = re.search(
         r"\b(?:transmission(?:\s+type)?|gearbox)\s*(?:is|=|:)?\s*(automatic|manual|auto|stick\s*shift|amt|cvt)\b|"
         r"\b(?:it\s*is\s*an?|it'?s\s*an?|car\s+is\s*an?)\s*(automatic|manual)\b|"
-        r"\b(?:standard\s+)?(manual|automatic|stick\s*shift)\s+(?:transmission|gearbox)\b|"
+        r"\b(?:standard\s+)?(manual|automatic|stick\s*shift)\s+(?:transmission|gearbox|car|vehicle)\b|"
         r"\b(stick\s*shift)\b",
         lower
     )
@@ -1748,18 +2040,25 @@ def extract_explicit_facts(
         if cat_val:
             add("Transmission_Type", cat_val)
 
-    # Fuel Type: explicit statement e.g. "fuel is petrol", "runs on diesel", "it's an electric car"
-    fuel_match = re.search(r"\b(?:fuel(?:\s+type)?)\s*(?:is|=|:)?\s*(petrol|gasoline|diesel|electric)\b|\b(?:runs\s+on|takes)\s+(petrol|gasoline|diesel|electric)\b|\b(?:it\s*is\s*an?|it'?s\s*an?)\s*(electric|diesel|petrol)\b", lower)
+    # Fuel Type: explicit statement e.g. "fuel is petrol", "runs on diesel", "petrol car", "electric vehicle", "ev"
+    fuel_match = re.search(
+        r"\b(?:fuel(?:\s+type)?)\s*(?:is|=|:)?\s*(petrol|gasoline|diesel|electric)\b|"
+        r"\b(?:runs\s+on|takes)\s+(petrol|gasoline|diesel|electric)\b|"
+        r"\b(?:it\s*is\s*an?|it'?s\s*an?)\s*(electric|diesel|petrol)\b|"
+        r"\b(petrol|gasoline|diesel|electric)\s+(?:vehicle|car|suv|truck|van|bike|motorcycle)\b|\b(ev)\b",
+        lower,
+    )
     if fuel_match:
         cat_val = fuzzy_match_categorical("Fuel_Type", next(g for g in fuel_match.groups() if g is not None))
         if cat_val:
             add("Fuel_Type", cat_val)
 
-    # Vehicle Model: explicit statement e.g. "model is car", "vehicle type is suv", "it's a motorcycle", "body type is sedan", "pickup truck"
+    # Vehicle Model: explicit statement e.g. "model is car", "vehicle type is suv", "I drive a sedan", "pickup truck"
     model_match = re.search(
         r"\b(?:vehicle\s+(?:model|type)|model|body\s+type)\s*(?:is|=|:)?\s*(car|sedan|hatchback|coupe|wagon|suv|crossover|truck|pickup(?:\s+truck)?|van|minivan|motorcycle|bike|scooter|bus)\b|"
-        r"\b(?:it\s*is\s*an?|it'?s\s*an?|type\s*is\s*an?)\s*(car|sedan|hatchback|coupe|wagon|suv|crossover|truck|pickup(?:\s+truck)?|van|minivan|motorcycle|bike|scooter|bus)\b|"
-        r"^(?:a\s+|an\s+)?(suv|pickup(?:\s+truck)?|sedan|hatchback|coupe|minivan|crossover|motorcycle|truck)\s*$",
+        r"\b(?:it\s*is\s*an?|it'?s\s*an?|type\s*is\s*an?|drive\s+an?|own\s+an?|have\s+an?)\s*(car|sedan|hatchback|coupe|wagon|suv|crossover|truck|pickup(?:\s+truck)?|van|minivan|motorcycle|bike|scooter|bus)\b|"
+        r"\b(pickup\s+truck|minivan|hatchback|sedan|suv|motorcycle|crossover)\b|"
+        r"^(?:a\s+|an\s+)?(coupe|wagon|truck|van|scooter|bus)\s*$",
         lower
     )
     if model_match:
@@ -1802,7 +2101,7 @@ def extract_explicit_facts(
             result["raw_observations"].append(f"Brake symptom noted: {text}")
         if not is_replacement and not is_exception_target:
             conf_val, contra, obs_list, is_neg = evaluate_component_condition(
-                text, "Brake_Condition", ("brake", "brakes", "brke", "breaks", "break", "pads"),
+                norm_text, "Brake_Condition", ("brake", "brakes", "brke", "breaks", "break", "pads"),
                 CATEGORICAL_VALUES["Brake_Condition"], _CATEGORICAL_SYNONYMS["Brake_Condition"]
             )
             if conf_val:
@@ -1812,16 +2111,21 @@ def extract_explicit_facts(
             result["raw_observations"].extend(obs_list)
 
     # Battery
-    if any(k in lower for k in ("battery", "batteru", "batery")):
-        is_symptom = any(s in lower for s in ("die", "dying", "dead", "won't start", "wont start", "jump", "crank", "draining", "discharge"))
+    if any(k in lower for k in ("battery", "batteru", "batery")) or any(p in lower for p in ("jump-start", "jump start", "slow crank")):
+        is_symptom = (
+            any(s in lower for s in ("die", "dying", "dead", "won't start", "wont start", "jump", "crank", "draining", "discharge"))
+            or any(p in lower for p in ("not holding charge", "doesn't hold charge", "doesnt hold charge", "does not hold charge", "won't hold charge", "wont hold charge", "loses charge", "losing charge", "charge drops"))
+        )
         is_replacement = "battery" in result["replacement_history"]
         is_exception_target = bool(m_except and any(alias in m_except.group(1).lower() for alias in ("battery", "batteru", "batery")))
         if is_symptom:
             result["symptoms"]["battery"] = text
-            result["raw_observations"].append(f"Battery symptom noted: {text}")
-        if not is_replacement and not is_exception_target:
+            obs_bat = f"Battery symptom noted: {text}"
+            if obs_bat not in result["raw_observations"]:
+                result["raw_observations"].append(obs_bat)
+        if not is_replacement and not is_exception_target and any(k in lower for k in ("battery", "batteru", "batery")):
             conf_val, contra, obs_list, is_neg = evaluate_component_condition(
-                text, "Battery_Status", ("battery", "batteru", "batery"),
+                norm_text, "Battery_Status", ("battery", "batteru", "batery"),
                 CATEGORICAL_VALUES["Battery_Status"], _CATEGORICAL_SYNONYMS["Battery_Status"]
             )
             if conf_val:
@@ -1840,7 +2144,7 @@ def extract_explicit_facts(
             result["raw_observations"].append(f"Tire symptom noted: {text}")
         if not is_replacement and not is_exception_target:
             conf_val, contra, obs_list, is_neg = evaluate_component_condition(
-                text, "Tire_Condition", ("tire", "tires", "tyre", "tyres"),
+                norm_text, "Tire_Condition", ("tire", "tires", "tyre", "tyres"),
                 CATEGORICAL_VALUES["Tire_Condition"], _CATEGORICAL_SYNONYMS["Tire_Condition"]
             )
             if conf_val:
@@ -1880,16 +2184,31 @@ def extract_explicit_facts(
             result["symptoms"]["exhaust"] = text
             result["raw_observations"].append(f"Exhaust symptom noted: {text}")
 
-    # General drivability / vehicle trouble
-    if any(p in lower for p in ("giving trouble", "giving me trouble", "giving problems", "doesn't feel right", "doesnt feel right", "feels weird", "struggling")):
+    # General drivability / running / performance complaint (when not already captured by a specific component condition)
+    if (
+        any(p in lower for p in (
+            "giving trouble", "giving me trouble", "giving problems", "doesn't feel right",
+            "doesnt feel right", "feels weird", "struggling", "not running properly",
+            "isn't running properly", "isnt running properly", "not running well",
+            "running poorly", "running rough", "not performing well", "not driving properly",
+        ))
+        or (
+            any(k in lower for k in ("car", "vehicle"))
+            and not any(k in lower for k in ("brake", "brakes", "battery", "tire", "tires", "tyre", "tyres"))
+            and any(p in lower for p in ("not working properly", "isn't working properly", "isnt working properly"))
+        )
+    ):
         if "general" not in result["symptoms"]:
             result["symptoms"]["general"] = text
             result["raw_observations"].append(f"General vehicle drivability symptom noted: {text}")
 
-    # Maintenance history: "maintenance is average", "maintainance is avrage", "maintenence average", "maintenance avg"
-    if any(k in lower for k in ("maintenance", "maintainance", "maintenence", "maintanence")):
+    # Maintenance history: "maintenance is average", "service history is poor", "serviced regularly", "never missed scheduled servicing"
+    if (
+        any(k in lower for k in ("maintenance", "maintainance", "maintenence", "maintanence", "service history"))
+        or any(p in lower for p in ("serviced regularly", "regularly serviced", "never missed scheduled servicing", "never missed servicing", "never missed a service", "always serviced on"))
+    ):
         conf_val, contra, obs_list, is_neg = evaluate_component_condition(
-            text, "Maintenance_History", ("maintenance", "maintainance", "maintenence", "maintanence"),
+            norm_text, "Maintenance_History", ("maintenance", "maintainance", "maintenence", "maintanence", "service history", "serviced", "servicing"),
             CATEGORICAL_VALUES["Maintenance_History"], _CATEGORICAL_SYNONYMS["Maintenance_History"]
         )
         if conf_val:
@@ -1898,14 +2217,14 @@ def extract_explicit_facts(
             result["contradictions"].append(contra)
         result["raw_observations"].extend(obs_list)
 
-    # Date extraction: exact dates and approximate relative service dates
-    date_val = normalise_date_value(text)
-    if date_val:
+    # Date extraction: exact dates and approximate relative service dates (skip if negated service statement)
+    date_val = normalise_date_value(norm_text)
+    if date_val and not is_negated_service_timing:
         if any(k in lower for k in ("last service", "last serviced", "serviced on", "serviced", "service was", "service date")):
             add("Last_Service_Date", date_val)
         elif any(k in lower for k in ("warranty", "warranty expiry")):
             add("Warranty_Expiry_Date", date_val)
-    elif temporal_cand and temporal_cand.get("approximate_date"):
+    elif temporal_cand and temporal_cand.get("approximate_date") and not is_negated_service_timing:
         if any(k in lower for k in ("last service", "last serviced", "service date")):
             add("Last_Service_Date", temporal_cand["approximate_date"])
             result["approximate_features"]["Last_Service_Date"] = text
@@ -1918,8 +2237,8 @@ def extract_explicit_facts(
             add("Warranty_Expiry_Date", temporal_cand["approximate_date"])
             result["approximate_features"]["Warranty_Expiry_Date"] = text
             result["temporal_candidates"]["Warranty_Expiry_Date"] = temporal_cand
-    elif any(k in lower for k in ("service", "warranty", "maintenance")) and any(w in lower for w in ("month", "months", "year", "years", "ago", "last", "recently")):
-        rel_timing = parse_relative_service_timing(text)
+    elif not is_negated_service_timing and any(k in lower for k in ("service", "warranty", "maintenance")) and any(w in lower for w in ("month", "months", "year", "years", "ago", "last", "recently")):
+        rel_timing = parse_relative_service_timing(norm_text)
         if rel_timing and "service_recency" not in result:
             result["service_recency"] = rel_timing
             obs_msg = f"Vehicle service timing reported as approximately {rel_timing}."
@@ -1979,6 +2298,29 @@ def constrain_extraction_to_explicit_facts(
     evidenced = extract_explicit_facts(
         user_message, current_question_feature, conversation_history, reference_date=reference_date
     )
+    evidenced_names = {f["name"] for f in evidenced["extracted_features"]}
+
+    # Guardrail: prevent LLM over-inference from bypassing deterministic boundaries
+    # (symptoms vs condition, replacement history vs condition/age, negations, ambiguities, contradictions)
+    blocked_features = set()
+    for comp_key, feat_name in (("brakes", "Brake_Condition"), ("battery", "Battery_Status"), ("tires", "Tire_Condition")):
+        if (comp_key in evidenced.get("symptoms", {}) or comp_key in evidenced.get("replacement_history", {})) and feat_name not in evidenced_names:
+            blocked_features.add(feat_name)
+    for contra in evidenced.get("contradictions", []):
+        if isinstance(contra, dict) and contra.get("feature"):
+            blocked_features.add(contra["feature"])
+    for amb in evidenced.get("ambiguities", []):
+        if isinstance(amb, dict) and amb.get("feature") and amb.get("type") in (
+            "subjective_condition_ambiguity", "active_question_timing_clarification", "generic_mpg_ambiguity"
+        ):
+            blocked_features.add(amb["feature"])
+    for obs in evidenced.get("raw_observations", []):
+        if "(condition remains unconfirmed)" in obs:
+            for feat_name in ("Battery_Status", "Brake_Condition", "Tire_Condition", "Maintenance_History"):
+                if feat_name in obs and feat_name not in evidenced_names:
+                    blocked_features.add(feat_name)
+    if evidenced.get("replacement_history") and "Vehicle_Age" not in evidenced_names:
+        blocked_features.add("Vehicle_Age")
 
     # Process InputAgent extractions (accepts list of dicts or name:value dict)
     llm_extracted = extraction.get("extracted_features", []) if isinstance(extraction, dict) else []
@@ -1995,9 +2337,20 @@ def constrain_extraction_to_explicit_facts(
         is_valid_f, canonical_f = validate_feature_name(name)
         if not is_valid_f or canonical_f is None:
             continue
+        if canonical_f in blocked_features:
+            continue
 
         is_valid_v, canonical_v = validate_feature_value(canonical_f, val)
         if not is_valid_v or canonical_v is None:
+            continue
+
+        # Do not allow LLM to invent Reported_Issues=0 when user answered a component condition ("battery has no problem")
+        if (
+            canonical_f == "Reported_Issues"
+            and canonical_v == 0
+            and "Reported_Issues" not in evidenced_names
+            and any(f in evidenced_names for f in ("Battery_Status", "Brake_Condition", "Tire_Condition"))
+        ):
             continue
 
         # Add if not already present
@@ -2048,8 +2401,11 @@ def constrain_extraction_to_explicit_facts(
         if extraction.get("is_correction"):
             evidenced["is_correction"] = True
 
-        # User intent
-        if extraction.get("user_intent"):
+        # User intent: preserve specific deterministic intent if LLM returned generic "inform"
+        if extraction.get("user_intent") and (
+            evidenced.get("user_intent") in (None, "inform", "greeting")
+            or extraction["user_intent"] not in ("inform", "greeting")
+        ):
             evidenced["user_intent"] = extraction["user_intent"]
 
     # Preserve raw observations

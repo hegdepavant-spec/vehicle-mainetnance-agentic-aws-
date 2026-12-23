@@ -151,6 +151,10 @@ class RouterBackedModel(BaseLlm):
             except Exception as exc:
                 logger.warning("Unable to export ADK tool declaration: %s", exc)
 
+        # Avoid sending strict json_object response_format simultaneously with tool schemas
+        if tool_definitions and response_format:
+            response_format = None
+
         try:
             if stream:
                 full_text: List[str] = []
@@ -196,11 +200,21 @@ class RouterBackedModel(BaseLlm):
                     parts.append(genai_types.Part(function_call=genai_types.FunctionCall(
                         id=call_id, name=tool_call["name"], args=args
                     )))
+
+                usage_meta = None
+                if response.usage:
+                    usage_meta = genai_types.GenerateContentResponseUsageMetadata(
+                        prompt_token_count=int(response.usage.get("prompt_tokens", 0) or 0),
+                        candidates_token_count=int(response.usage.get("completion_tokens", 0) or 0),
+                        total_token_count=int(response.usage.get("total_tokens", 0) or 0),
+                    )
+
                 yield ADKLlmResponse(
                     content=genai_types.Content(
                         role="model",
                         parts=parts,
                     ),
+                    usage_metadata=usage_meta,
                     partial=False,
                     turn_complete=True,
                 )
